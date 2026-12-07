@@ -7,11 +7,15 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "tsx src/index.ts",
-    "test:escalation": "tsx src/test-escalation.ts"
+    "test:escalation": "tsx src/test-escalation.ts",
+    "test:rebuild": "tsx src/test-rebuild.ts",
+    "verify:db": "tsx src/verify-db.ts"
   },
   "dependencies": {
     "@langchain/core": "^0.3.0",
-    "@langchain/langgraph": "^0.2.0"
+    "@langchain/langgraph": "^0.2.0",
+    "@supabase/supabase-js": "^2.49.0",
+    "dotenv": "^16.4.7"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Annotation, END, START, StateGraph } from '@langchain/langgraph';
 import type { RunStatus, Task } from '../../shared/types.js';
 import { extractJsonFromText, runAgyPrompt } from './agy.js';
+import type { SupabaseRunStore } from './db.js';
 import type { EventLogger } from './events.js';
 import {
   type CommandResult,
@@ -35,6 +36,7 @@ interface ManagerOutput {
 
 export interface GraphDependencies {
   logger: EventLogger;
+  store?: SupabaseRunStore | null;
   runAgy?: typeof runAgyPrompt;
   runTests?: (workspaceDir: string) => Promise<CommandResult>;
 }
@@ -66,7 +68,7 @@ const MANAGER_SCHEMA = {
 };
 
 export function createOfficeGraph(deps: GraphDependencies) {
-  const { logger } = deps;
+  const { logger, store } = deps;
   const invokeAgy = deps.runAgy ?? runAgyPrompt;
   const execTests = deps.runTests ?? runTestsInWorkspace;
 
@@ -114,6 +116,10 @@ export function createOfficeGraph(deps: GraphDependencies) {
       taskCount: tasks.length,
     });
 
+    if (store) {
+      await store.upsertTasks(tasks);
+    }
+
     for (const task of tasks) {
       logger.emit(
         'manager',
@@ -136,9 +142,13 @@ export function createOfficeGraph(deps: GraphDependencies) {
 
   async function qaWriteTestsNode(state: OfficeGraphState) {
     const task = state.tasks[state.currentTaskIndex];
+    const updatedTask: Task = { ...task, status: 'doing' };
     const updatedTasks = state.tasks.map((t, i) =>
-      i === state.currentTaskIndex ? { ...t, status: 'doing' as const } : t,
+      i === state.currentTaskIndex ? updatedTask : t,
     );
+    if (store) {
+      await store.updateTask(updatedTask);
+    }
 
     logger.emit(
       'qa',
@@ -294,9 +304,13 @@ export function createOfficeGraph(deps: GraphDependencies) {
     const passed = res.exitCode === 0 && !res.timedOut;
 
     if (passed) {
+      const updatedTask: Task = { ...task, status: 'done' };
       const updatedTasks = state.tasks.map((t, i) =>
-        i === state.currentTaskIndex ? { ...t, status: 'done' as const } : t,
+        i === state.currentTaskIndex ? updatedTask : t,
       );
+      if (store) {
+        await store.updateTask(updatedTask);
+      }
       logger.emit(
         'runner',
         'test_passed',
@@ -349,9 +363,13 @@ export function createOfficeGraph(deps: GraphDependencies) {
     );
 
     if (task.retries >= MAX_RETRIES) {
+      const updatedTask: Task = { ...task, status: 'needs_boss' };
       const updatedTasks = state.tasks.map((t, i) =>
-        i === state.currentTaskIndex ? { ...t, status: 'needs_boss' as const } : t,
+        i === state.currentTaskIndex ? updatedTask : t,
       );
+      if (store) {
+        await store.updateTask(updatedTask);
+      }
       logger.emit(
         'qa',
         'escalated',
@@ -368,11 +386,17 @@ export function createOfficeGraph(deps: GraphDependencies) {
       };
     }
 
+    const updatedTask: Task = {
+      ...task,
+      status: 'rejected',
+      retries: nextRetries,
+    };
     const updatedTasks = state.tasks.map((t, i) =>
-      i === state.currentTaskIndex
-        ? { ...t, status: 'rejected' as const, retries: nextRetries }
-        : t,
+      i === state.currentTaskIndex ? updatedTask : t,
     );
+    if (store) {
+      await store.updateTask(updatedTask);
+    }
 
     logger.emit(
       'qa',
