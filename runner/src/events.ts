@@ -7,11 +7,13 @@ import { redactValue } from './redact.js';
 export class EventLogger {
   private seq = 0;
   private readonly events: AgentOfficeEvent[] = [];
+  private writeQueue: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly runId: string,
     private readonly logFilePath: string,
     private readonly extraPathsToRedact: string[] = [],
+    private readonly onEvent?: (event: AgentOfficeEvent) => Promise<void>,
   ) {
     mkdirSync(dirname(logFilePath), { recursive: true });
   }
@@ -43,7 +45,17 @@ export class EventLogger {
     const line = JSON.stringify(event);
     appendFileSync(this.logFilePath, `${line}\n`, 'utf8');
     console.log(line);
+
+    if (this.onEvent) {
+      const handler = this.onEvent;
+      this.writeQueue = this.writeQueue.then(() => handler(event));
+    }
+
     return event;
+  }
+
+  async flush(): Promise<void> {
+    await this.writeQueue;
   }
 
   getAll(): readonly AgentOfficeEvent[] {
